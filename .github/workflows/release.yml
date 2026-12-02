@@ -1,0 +1,51 @@
+name: AWS release
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: Release mode for the provisioned sandbox
+        options: [release, rollback-drill]
+        required: true
+concurrency:
+  group: ecs-sandbox-release
+  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  rollout:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      APP_URL: ${{ vars.APP_URL }}
+      TAG: ${{ github.sha }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Build or reuse the immutable image
+        run: |
+          set -euo pipefail
+          digest=$(bash scripts/image.sh)
+          echo "IMAGE=$REPOSITORY@$digest" >> "$GITHUB_ENV"
+      - name: Deploy and sample HTTPS traffic
+        run: |
+          if [[ "$MODE" == "rollback-drill" ]]; then
+            python3 scripts/release.py --fault
+          else
+            python3 scripts/release.py
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aws-release-evidence
+          path: evidence/
