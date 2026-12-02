@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: local-admin-only
+      POSTGRES_DB: platform
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d platform"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  stable:
+    image: ecs-release-lab:local
+    environment: &settings
+      DB_HOST: db
+      LOCAL_POSTGRES_PASSWORD: local-probe-only
+      RELEASE: stable
+    depends_on:
+      db:
+        condition: service_healthy
+  candidate:
+    image: ecs-release-lab:local
+    environment:
+      <<: *settings
+      RELEASE: candidate
+      FAIL_HEALTH: "1"
+    ports: ["127.0.0.1:18081:8080"]
+    depends_on:
+      db:
+        condition: service_healthy
+  proxy:
+    image: haproxy:3.2-alpine
+    volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["127.0.0.1:18080:8080", "127.0.0.1:18404:8404"]
+    depends_on: [stable]
