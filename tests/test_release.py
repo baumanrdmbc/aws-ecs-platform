@@ -19,7 +19,9 @@ def steady(revision):
 
 def response(command, *args):
     if command == "describe-task-definition":
-        return {"taskDefinition": {"family": "demo", "containerDefinitions": [{"name": "web", "environment": []}]}}
+        return {"taskDefinition": {"family": "demo", "taskRoleArn":"app-role",
+                "executionRoleArn":"pull-role", "networkMode":"awsvpc", "requiresCompatibilities":["FARGATE"],
+                "cpu":"256", "memory":"512", "containerDefinitions": [{"name": "web", "environment": []}]}}
     if command == "register-task-definition":
         return {"taskDefinition": {"taskDefinitionArn": "new"}}
     if command == "update-service":
