@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export AWS_DEFAULT_OUTPUT=json
 export TF_VAR_image_tag=$(git rev-parse HEAD)
 test -z "$(git status --porcelain -- app)" || { echo "Commit app changes before deploying."; exit 1; }
 terraform -chdir=foundation init

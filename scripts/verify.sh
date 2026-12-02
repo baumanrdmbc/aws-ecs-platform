@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export AWS_DEFAULT_OUTPUT=json
 p=$(terraform -chdir=foundation output -json platform)
 export AWS_DEFAULT_REGION=$(jq -r .region <<<"$p")
 cluster=$(jq -r .cluster <<<"$p")

@@ -7,6 +7,7 @@ check:
 	terraform -chdir=service init -backend=false
 	terraform -chdir=service validate
 	python3 -m compileall -q app scripts lab
+	python3 -m unittest discover -s tests -v
 
 demo:
 	docker build -t ecs-release-lab:local app

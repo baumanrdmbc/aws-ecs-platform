@@ -1,3 +1,4 @@
+name: ecs-release-drill
 services:
   db:
     image: postgres:16
