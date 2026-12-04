@@ -1,0 +1,137 @@
+name: Container package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Test the image before publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test release decisions
+        run: python3 -m unittest discover -s tests -v
+      - name: Build and run the database-backed traffic drill
+        run: make demo
+      - name: Preserve traffic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-traffic-evidence
+          path: evidence/
+          retention-days: 14
+      - name: Export the tested image
+        run: |
+          set -euo pipefail
+          mkdir -p image
+          docker save ecs-release-lab:local | gzip > image/tested-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-container-image
+          path: image/tested-image.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish the tested image to GHCR
+    needs: verify
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check version tags point to reviewed main history
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-container-image
+          path: image
+      - name: Load the verified image without rebuilding
+        run: |
+          set -euo pipefail
+          gunzip -c image/tested-image.tar.gz | docker load
+      - name: Sign in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish commit and release tags
+        id: image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=("sha-$GITHUB_SHA")
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tags+=("${GITHUB_REF_NAME#v}")
+          else
+            tags+=(edge)
+          fi
+          for tag in "${tags[@]}"; do
+            docker tag ecs-release-lab:local "$image:$tag"
+            docker push "$image:$tag"
+          done
+          pinned=$(docker image inspect "$image:sha-$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          [[ "$pinned" == "$image@sha256:"* ]]
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Verified container package'
+            echo
+            echo 'The published image is the same image that passed the PostgreSQL/HAProxy traffic drill.'
+            echo
+            printf 'Source commit: `%s`\n\n' "$GITHUB_SHA"
+            printf 'Pull by digest: `docker pull %s`\n\n' "$pinned"
+            printf 'Tags: `%s`\n' "${tags[*]}"
+            echo
+            echo 'New GHCR packages default to private. Public anonymous pulls require public package visibility.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Pull the published digest and verify its health endpoint
+        env:
+          PINNED_IMAGE: ${{ steps.image.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          docker pull "$PINNED_IMAGE"
+          trap 'docker rm -f package-smoke >/dev/null 2>&1 || true' EXIT
+          docker run -d --name package-smoke -p 127.0.0.1:18082:8080 "$PINNED_IMAGE"
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+          for attempt in range(30):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:18082/health', timeout=2) as response:
+                      assert response.status == 200
+                      assert 'release' in json.load(response)
+                  print('Published digest: HTTP 200 from /health')
+                  break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit('Published image did not become healthy')
+          PY
