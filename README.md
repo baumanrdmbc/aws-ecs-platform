@@ -36,6 +36,17 @@ make demo
 
 The test starts a healthy release, sends requests to its database-backed route, brings up a failing candidate, and waits until HAProxy reports a 503 probe and marks the candidate down. The test driver removes the candidate and checks the stable release again. Local evidence stays in `evidence/requests.csv` and `evidence/summary.json`. GitHub preserves both in its **local-traffic-evidence** artifact. [Open GitHub Actions](https://github.com/baumanrdmbc/aws-ecs-platform/actions/workflows/check.yml)
 
+## Download the container
+
+The [container package workflow](https://github.com/baumanrdmbc/aws-ecs-platform/actions/workflows/package.yml) tests the app against PostgreSQL and HAProxy, then publishes that same image to [GitHub Container Registry](https://github.com/baumanrdmbc/aws-ecs-platform/pkgs/container/aws-ecs-platform). Commit tags and digest references identify what ran. Pull requests test without publishing.
+
+```sh
+docker pull ghcr.io/baumanrdmbc/aws-ecs-platform:edge
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/baumanrdmbc/aws-ecs-platform:edge
+```
+
+Open `http://localhost:8080/health` for a process health check. The `/` route also requires a configured database. [Package tags, evidence, and full usage notes](docs/container-package.md).
+
 ## Deploy the sandbox
 
 Use an AWS sandbox, an **existing public Route 53 zone delegated to its authoritative servers**, an unused hostname in that zone, and an existing GitHub Actions IAM OIDC provider for `token.actions.githubusercontent.com` with audience `sts.amazonaws.com`. A delegated zone is required for ACM validation. Use Ubuntu or WSL with Docker, Terraform 1.12.2, AWS CLI v2, jq, Python 3, curl, Git and Make. Choose one operator and retain both local Terraform states until teardown.
