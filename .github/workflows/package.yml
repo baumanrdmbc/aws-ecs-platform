@@ -95,9 +95,11 @@ jobs:
           fi
           for tag in "${tags[@]}"; do
             docker tag ecs-release-lab:local "$image:$tag"
-            docker push "$image:$tag"
+            docker push "$image:$tag" | tee "$RUNNER_TEMP/package-push.log"
           done
-          pinned=$(docker image inspect "$image:sha-$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/package-push.log" | tail -n 1)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          pinned="$image@$digest"
           [[ "$pinned" == "$image@sha256:"* ]]
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
           {
